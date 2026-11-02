@@ -8,7 +8,7 @@ export default defineConfig({
   root: fileURLToPath(new URL(".", import.meta.url)),
   plugins: [svelte(), tailwindcss(), svelteTesting()],
   server: {
-    host: "127.0.0.1",
+    host: "localhost",
     port: 5173,
     strictPort: true,
     // Do not let Vite's workspace-wide /@fs fallback expose API storage or owner credentials.

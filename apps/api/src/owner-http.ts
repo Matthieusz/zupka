@@ -49,7 +49,7 @@ export const loadOwnerHttpOptions = Effect.gen(function* () {
   }
 
   const origin = yield* Schema.decodeUnknownEffect(Origin)(
-    Option.getOrElse(configured, () => "http://127.0.0.1:5173"),
+    Option.getOrElse(configured, () => "http://localhost:5173"),
   ).pipe(
     Effect.mapError(
       () =>

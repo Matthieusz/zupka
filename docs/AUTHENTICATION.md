@@ -52,7 +52,7 @@ extra `requireSession` and `renewSession` HTTP operations are deliberately omitt
 requiring a session remains an internal server operation.
 
 `AUTH_ORIGIN` is the **one exact admin origin**, not a wildcard, URL path, or list.
-In development/test it defaults to `http://127.0.0.1:5173`. Other HTTP origins are
+In development/test it defaults to `http://localhost:5173`. Other HTTP origins are
 allowed only for `localhost`, `127.0.0.1`, or `[::1]` loopback development.
 `NODE_ENV` accepts `development`, `test`, or `production`; production requires an
 explicit HTTPS origin:
