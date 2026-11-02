@@ -68,7 +68,7 @@ SQLite files, uploads and UI captures from the build context.
 
 For example, Caddy on the same host (with DNS pointing at it):
 
-```caddyfile
+```text title="Caddyfile"
 cms.example.com {
     reverse_proxy 127.0.0.1:3001
 }

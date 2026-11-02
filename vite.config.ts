@@ -2,6 +2,7 @@ import { defineConfig } from "vite-plus";
 
 const ignored = [
   "**/dist/**",
+  "**/.blume/**",
   ".agent/**",
   ".agents/**",
   ".claude/**",

@@ -3,14 +3,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vp run --filter '@zupka/*' --parallel dev",
+    "dev": "vp run --filter @zupka/api --filter @zupka/web --filter @zupka/docs --parallel dev",
     "build": "pnpm --filter @zupka/web build && pnpm --filter @zupka/api build",
     "lint": "vp lint",
     "format": "vp fmt",
     "format:check": "vp fmt --check",
     "typecheck": "effect-tsgo tsrs --noEmit -p tsconfig.json && pnpm --filter @zupka/web typecheck",
     "test": "vp test run",
-    "check": "vp check && pnpm typecheck && pnpm test"
+    "check": "vp check && pnpm typecheck && pnpm test",
+    "dev:docs": "pnpm --filter @zupka/docs dev",
+    "build:docs": "pnpm --filter @zupka/docs build",
+    "check:docs": "pnpm --filter @zupka/docs validate --strict"
   },
   "devDependencies": {
     "@effect/tsgo": "0.59.0",

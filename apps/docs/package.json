@@ -1,0 +1,14 @@
+{
+  "name": "@zupka/docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "blume dev --port 4321",
+    "build": "blume build",
+    "preview": "blume preview --port 4321",
+    "validate": "blume validate"
+  },
+  "devDependencies": {
+    "blume": "2.2.6"
+  }
+}

@@ -39,6 +39,14 @@ non-root permissions, proxy, owner creation/recovery, migrations, upgrades and
 maintenance-window backup/restore commands. Do not expose the upload directory or
 cache private API/image responses. Do not copy just a live SQLite file.
 
+## Documentation app
+
+The separate [Blume](https://useblume.dev/docs) app lives in `apps/docs`.
+Run `pnpm dev:docs` and open **http://localhost:4321**. Run `pnpm check:docs`
+to validate links and `pnpm build:docs` to produce `apps/docs/dist` for a static
+host. The docs build reads the existing repository guides directly; edit those
+files to update the site. See [docs app maintenance](apps/docs/README.md).
+
 ## Local development
 
 Use Node 26.x and pnpm 12.14.0 (the `packageManager` field pins pnpm).
@@ -49,7 +57,7 @@ pnpm --filter @zupka/api owner:create
 pnpm dev
 ```
 
-Open **http://127.0.0.1:5173**. Vite proxies `/api` to the Effect server at
+Open **http://localhost:5173**. Vite proxies `/api` to the Effect server at
 `127.0.0.1:3001`. Use that exact origin, not `localhost`, unless you also set
 `AUTH_ORIGIN`. Both processes must use the same storage as the operator commands.
 
@@ -169,7 +177,7 @@ security audit or a guarantee about an untested hosting environment.
 
 | Command                                                   | Purpose                                                                |
 | --------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `pnpm dev`                                                | Start both development apps                                            |
+| `pnpm dev`                                                | Start API, admin and docs development apps                                            |
 | `pnpm check`                                              | Formatting, lint, type checks and Vitest suites                        |
 | `pnpm test`                                               | Vitest suites only (no Docker/browser fixture)                         |
 | `pnpm verify:v1`                                          | Disposable HTTPS browser/container/operator acceptance workflow        |

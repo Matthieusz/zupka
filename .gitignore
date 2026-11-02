@@ -16,3 +16,6 @@ coverage/
 
 # Local UI captures and browser verification; never commit private content screenshots.
 /apps/web/.impeccable/review/
+
+# Blume generated Astro project and caches.
+.blume/
