@@ -1,6 +1,6 @@
 # Draft-management API
 
-Step 5 adds private draft-management routes. Step 7 adds [publication transitions](./PUBLISHING.md) through the same cohesive entry module. The [admin editor](./CONTENT_EDITING.md) and [public API](./PUBLIC_CONTENT_API.md) are also implemented. Contracts are in `packages/contracts/src/entries.ts`; the cohesive entry module is `apps/api/src/entries.ts`.
+Private draft-management routes live in `apps/api/src/entries.ts` alongside [publication transitions](./PUBLISHING.md); shared contracts live in `packages/contracts/src/entries.ts`. See also the [public API](./PUBLIC_CONTENT_API.md).
 
 ## Authentication
 

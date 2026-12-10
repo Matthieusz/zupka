@@ -1,7 +1,7 @@
 # Zupka
 
 A self-hosted, single-owner headless CMS for independently built portfolio sites.
-Configure content types in TypeScript, author in the private Svelte admin, and
+Configure content types in TypeScript, author in the private Effect UI admin, and
 explicitly publish through a read-only JSON API. Portfolio presentation, Markdown
 rendering and consumer-site rebuilds stay outside the CMS.
 
@@ -21,7 +21,7 @@ rendering and consumer-site rebuilds stay outside the CMS.
   with SQLite and images on persistent disk behind your HTTPS reverse proxy.
 
 See the approved [specification](docs/SPEC.md), [glossary](GLOSSARY.md),
-[implementation/verification record](docs/IMPLEMENTATION_PLAN.md), and
+[frontend migration plan](docs/MIGRATION_PLAN.md), and
 [roadmap](docs/ROADMAP.md). Multi-user accounts, relationships, visual schema
 editing, scheduling, image transformations and cloud storage are not v1 features.
 
@@ -100,9 +100,8 @@ compare, then explicitly discard or keep local work; there is no automatic merge
 Session loss retains an open editor's input **in memory in that tab**, not durable
 browser storage. Closing/reloading the tab is not an unsaved-content recovery path.
 
-See [admin navigation/lists](docs/ADMIN_WORKSPACE.md),
-[editing/images](docs/CONTENT_EDITING.md), [draft API](docs/DRAFT_MANAGEMENT.md),
-[publication rules](docs/PUBLISHING.md) and [image operations](docs/IMAGES.md).
+See [draft API](docs/DRAFT_MANAGEMENT.md), [publication rules](docs/PUBLISHING.md),
+[image operations](docs/IMAGES.md), and the [frontend migration plan](docs/MIGRATION_PLAN.md).
 
 ## Configure content
 
@@ -143,10 +142,11 @@ pnpm exec playwright install chromium
 pnpm verify:v1
 ```
 
-`pnpm check` covers formatting, type-aware lint, strict Effect/TypeScript and
-Svelte checks, and real-router/SQLite/filesystem/schema/component tests. The
-browser files are also typechecked. `pnpm build` builds the admin plus server and
-operator CLIs, copying public assets into `apps/api/dist/public`.
+`pnpm check` covers formatting, type-aware lint (`anti-slop` / `anti-slop-effect`),
+strict Effect/TypeScript checks (`effect-tsgo`), and real-router/SQLite/filesystem/schema/Effect UI
+(`Story`/`HtmlScene`/`HtmlPlay`) tests. The browser E2E files are also typechecked.
+`pnpm build` builds the admin plus server and operator CLIs, copying public assets
+into `apps/api/dist/public`.
 
 `pnpm verify:v1` additionally requires Linux Docker, Python 3.12+, OpenSSL and
 Playwright Chromium. It builds disposable configured containers and a local TLS
@@ -170,14 +170,14 @@ security audit or a guarantee about an untested hosting environment.
 | Location             | Responsibility                                                                         |
 | -------------------- | -------------------------------------------------------------------------------------- |
 | `apps/api`           | Effect HTTP services, SQLite/filesystem adapters, typed configuration and operator CLI |
-| `apps/web`           | Svelte 5 admin, Bits UI, Tailwind, TanStack Query and HTTPS browser smoke tests        |
+| `apps/web`           | `@effect/ui` + `@effect/ui-kit` + StyleX editorial admin and HTTPS browser E2E tests   |
 | `packages/shared`    | Browser-safe domain schemas and content rules                                          |
 | `packages/contracts` | Shared Effect Schema/HttpApi contracts and DTOs                                        |
 | `tools`              | Build/deployment verification and vendored anti-slop lint rules                        |
 
 | Command                                                   | Purpose                                                                |
 | --------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `pnpm dev`                                                | Start API, admin and docs development apps                                            |
+| `pnpm dev`                                                | Start API, admin and docs development apps                             |
 | `pnpm check`                                              | Formatting, lint, type checks and Vitest suites                        |
 | `pnpm test`                                               | Vitest suites only (no Docker/browser fixture)                         |
 | `pnpm verify:v1`                                          | Disposable HTTPS browser/container/operator acceptance workflow        |
@@ -190,7 +190,9 @@ security audit or a guarantee about an untested hosting environment.
 
 Vite+ owns build/test/lint/format tooling. Shared TypeScript source is bundled for
 browser/server entries; runtime dependencies and generated chunks must accompany
-the compiled API. Effect-aware `tsrs` checks TypeScript; `svelte-check` additionally
-checks Svelte components. Query owns admin reads/cancellation and cache identity;
-mutations do not automatically retry, and protected caches clear on logout/session
-loss. See the implementation and tests before changing these boundaries.
+the compiled API. Effect-aware `effect-tsgo` checks TypeScript across both API and
+`@effect/ui` frontend modules. `@effect/ui` `Query` and `Command.Service` own admin
+reads, cancellation, and mutations over Effect service Layers (`AuthService`,
+`AdminApiService`, `BrowserService`); mutations do not automatically retry, and
+protected caches cancel and evict immediately on logout or confirmed session expiry.
+See the implementation and tests before changing these boundaries.

@@ -21,7 +21,7 @@ portfolio with whichever framework you prefer.
 Editing a published entry leaves its public version intact until you publish again.
 **Unpublish** removes public availability while keeping the draft.
 
-Learn about [editing and image selection](/docs/CONTENT_EDITING),
+Learn about [draft management](/docs/DRAFT_MANAGEMENT),
 [publication rules](/docs/PUBLISHING), and [image visibility](/docs/IMAGES).
 
 ## Know the boundaries

@@ -5,7 +5,7 @@ This document records settled requirements. Unlisted behavior remains undecided.
 ## Product scope
 
 - Reusable, self-hosted headless CMS; informati.dev is an intended consumer, not a product-specific constraint.
-- One owner per deployment, with a private Svelte admin interface and an Effect backend serving a content API.
+- One owner per deployment, with a private `@effect/ui` + StyleX admin interface and an Effect backend serving a content API.
 - Public portfolio sites remain separate applications.
 - Built-in Posts and Projects, extensible with custom fields and additional content types.
 - Content types and fields are defined in code configuration for v1; editing forms are generated from those definitions. Configuration changes require a restart or redeploy.
@@ -129,15 +129,14 @@ This document records settled requirements. Unlisted behavior remains undecided.
 
 - One local owner login using [Yielded Auth](https://yielded.dev/auth/) (`@yielded/auth`).
 - Password-based authentication with secure cookie sessions; no public signup.
-- Keep the admin frontend in Svelte. Yielded Auth documents a directly callable Effect HTTP client; its React/Atom examples do not require us to adopt React.
+- The admin frontend uses `@effect/ui`, `@effect/ui-kit`, and StyleX with History API routing (`/`, `/content/:typeId`, `/images`) backed by the API server's SPA fallback, and calls Yielded Auth through its directly callable Effect HTTP client (`AuthService`).
 - Provide local CLI commands for initial owner creation and forgotten-password recovery.
 - Read passwords through interactive prompts, not command arguments.
 - No public signup/setup endpoints or email-based password recovery in v1.
 
 ### Verified integration notes
 
-- The upstream package currently declares an Effect peer dependency of `^4.0.3`, which includes this workspace's Effect `4.0.6`; implementation compatibility still needs testing.
-- The inspected upstream package version is `0.1.0-beta.46`. Pin and verify a released version when implementing.
+- The workspace runs Effect `4.2.1` with `@yielded/auth@0.1.0-beta.50` and `@yielded/auth-persistence@0.1.0-beta.50` (using `@yielded/auth/PasswordScrypt` and `Password.KdfAdmission`).
 - References: [passwords](https://yielded.dev/auth/guide/passwords/), [HTTP integration](https://yielded.dev/auth/guide/http-and-client/), [direct client calls](https://yielded.dev/auth/guide/client/#call-the-client-directly), [upstream package](https://github.com/yielded-dev/auth/blob/main/packages/auth/package.json).
 
 ## Deployment
@@ -149,14 +148,14 @@ This document records settled requirements. Unlisted behavior remains undecided.
 - A maintenance-window backup procedure is acceptable for v1.
 - No backup dashboard, scheduler, or cloud backup integration in v1.
 - V1 adoption is source-based: clone this repository, edit the typed content configuration, then build and deploy an instance.
-- Production runs as one locally built container serving the compiled Svelte admin and Effect API on the same origin.
+- Production runs as one locally built container serving the compiled `@effect/ui` admin and Effect API on the same origin.
 - Use a persistent volume for SQLite and uploaded images. The public portfolio remains a separate application.
 - The operator's reverse proxy handles HTTPS.
 - Installing the CMS as a standalone versioned package or prebuilt image with externally supplied configuration is outside v1.
 
 ## Related documents
 
-- [Implementation plan](./IMPLEMENTATION_PLAN.md)
+- [Frontend migration plan](./MIGRATION_PLAN.md)
 - [Glossary](../GLOSSARY.md)
 - [Headless, self-hosted scope](./adr/0001-headless-cms.md)
 - [Code-defined content types](./adr/0002-define-content-types-in-code.md)

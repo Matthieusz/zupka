@@ -21,12 +21,7 @@ export default defineConfig({
       "/quickstart",
       {
         label: "Author content",
-        items: [
-          "/docs/ADMIN_WORKSPACE",
-          "/docs/CONTENT_EDITING",
-          "/docs/PUBLISHING",
-          "/docs/IMAGES",
-        ],
+        items: ["/docs/DRAFT_MANAGEMENT", "/docs/PUBLISHING", "/docs/IMAGES"],
       },
       {
         label: "Build your portfolio",
@@ -43,7 +38,7 @@ export default defineConfig({
       },
       {
         label: "Reference",
-        items: ["/docs/DRAFT_MANAGEMENT", "/GLOSSARY", "/docs/SPEC", "/docs/ROADMAP"],
+        items: ["/docs/MIGRATION_PLAN", "/GLOSSARY", "/docs/SPEC", "/docs/ROADMAP"],
       },
     ],
   },

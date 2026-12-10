@@ -1,6 +1,6 @@
 # Publication transitions and image visibility
 
-Step 7 adds explicit publication operations and publication-derived public image reads. See the implemented [public API/CORS](./PUBLIC_CONTENT_API.md) and [admin editor](./CONTENT_EDITING.md).
+Explicit publication operations and publication-derived public image reads. See also the [public API/CORS](./PUBLIC_CONTENT_API.md) and [draft management API](./DRAFT_MANAGEMENT.md).
 
 ## Operations
 
