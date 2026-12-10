@@ -1,380 +1,539 @@
-import { QueryClient, focusManager } from "@tanstack/svelte-query";
-import { render, screen, waitFor } from "@testing-library/svelte";
-import userEvent from "@testing-library/user-event";
-import { Deferred, Effect } from "effect";
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vite-plus/test";
-import AppHarness from "./testing/AppHarness.svelte";
+import { Component, Router } from "@effect/ui";
+import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "@effect/ui/html/testing";
+import { Locator, Story, TestHost } from "@effect/ui/testing";
+import { Deferred, Effect, Layer, Queue, Stream } from "effect";
+import { TestClock } from "effect/testing";
+import { describe, expect, it } from "vite-plus/test";
+import { App, AppMessage } from "./App.ts";
+import { SyncTheme } from "./features/theme/theme.ts";
+import { ReportSessionExpiredCommand } from "./queries/session-commands.ts";
+import { AppRoute } from "./routing/routes.ts";
+import { AdminApiService, AdminReadError } from "./services/AdminApiService.ts";
+import { AuthError, AuthService } from "./services/AuthService.ts";
+import { BrowserService } from "./services/BrowserService.ts";
+import { entryPage, exampleEntry } from "./testing/admin-fixtures.ts";
 import {
-  authResponse,
-  contentTypes,
-  entryPage,
-  exampleEntry,
-  ownerSession,
-} from "./testing/admin-fixtures.js";
+  decodedContentTypes,
+  decodedOwnerSession as decodedSession,
+  decodedSignInResult,
+  makeAppTestLayer as makeAppLayer,
+} from "./testing/test-layers.ts";
 
-let transport: typeof globalThis.fetch = async () => Response.error();
+describe("App root shell, auth gate, routing and navigation", () => {
+  it("tracks auth expiry, theme sync, and editor session lifecycle in a pure Story", () => {
+    Effect.gen(function* () {
+      const story = yield* Story.make(App, { route: AppRoute.Home() });
 
-beforeAll(() => {
-  const fetch: typeof globalThis.fetch = (...args) => transport(...args);
-  vi.stubGlobal("fetch", fetch);
-});
+      story
+        .expectHas(SyncTheme)
+        .resolve(SyncTheme, Component.noop)
+        .loaded("session", decodedSession());
+      expect(story.model.hadSession).toBe(true);
+      expect(story.model.expired).toBe(false);
 
-afterAll(() => vi.unstubAllGlobals());
+      const postType = decodedContentTypes[0];
 
-beforeEach(() => {
-  history.replaceState(null, "", "/");
-  focusManager.setFocused(true);
-});
+      if (postType === undefined) {
+        throw new Error("Expected at least one content type fixture");
+      }
 
-function start() {
-  const cache = new QueryClient({
-    defaultOptions: { queries: { retry: false, staleTime: 30_000 }, mutations: { retry: false } },
+      story.send(AppMessage.OpenedEntry({ type: postType, entry: null }));
+      expect(story.model.editor?.type.id).toBe(postType.id);
+
+      // Confirmed 401 expiry preserves the mounted editor session while flagging expiry and revoking cache.
+      story
+        .send(AppMessage.ProtectedRevoked({ reason: "session-expired" }))
+        .expectHas(ReportSessionExpiredCommand)
+        .resolve(ReportSessionExpiredCommand, null);
+      expect(story.model.expired).toBe(true);
+      expect(story.model.editor?.type.id).toBe(postType.id);
+
+      // Theme change updates preference and issues SyncTheme command.
+      story
+        .send(AppMessage.SelectedTheme({ preference: "dark" }))
+        .expectHas(SyncTheme)
+        .resolve(SyncTheme, Component.noop);
+      expect(story.model.theme.preference).toBe("dark");
+
+      story.send(AppMessage.ClosedEditor());
+      expect(story.model.editor).toBeNull();
+    }).pipe(Effect.scoped, Effect.runSync);
+  });
+  it("shows checking state, keeps protected requests behind sign-in, and skips to main content", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const gate = yield* Deferred.make<void>();
+          let contentTypeLoads = 0;
+
+          const { layer } = makeAppLayer({
+            auth: AuthService.testLayer({
+              getSession: Deferred.await(gate).pipe(Effect.as(null)),
+            }),
+            admin: AdminApiService.testLayer({
+              loadContentTypes: Effect.sync(() => {
+                contentTypeLoads += 1;
+
+                return decodedContentTypes;
+              }),
+            }),
+          });
+
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+
+            yield* play
+              .expect(
+                Locator.and(HtmlLocator.role("status"), Locator.text("Checking your session…")),
+              )
+              .toExist();
+            expect(contentTypeLoads).toBe(0);
+
+            yield* Deferred.succeed(gate, undefined);
+            yield* TestHost.settle;
+
+            yield* play.expect(HtmlLocator.role("heading", { name: "Owner sign in" })).toExist();
+            expect(contentTypeLoads).toBe(0);
+
+            yield* play.click(HtmlLocator.role("link", { name: "Skip to content" }));
+            yield* play.expect(Locator.attr("id", "main-content")).toBeFocused();
+          }).pipe(Effect.provide(layer));
+        }),
+      ),
+    );
   });
 
-  render(AppHarness, { cache });
+  it("shows a recovery screen when session verification fails and retries cleanly", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          let failSession = true;
 
-  return cache;
-}
+          const { layer } = makeAppLayer({
+            auth: AuthService.testLayer({
+              getSession: Effect.suspend(() =>
+                failSession
+                  ? Effect.fail(new AuthError({ reason: "unavailable" }))
+                  : Effect.succeed(decodedSession()),
+              ),
+            }),
+          });
 
-function urlOf(input: RequestInfo | URL) {
-  return new URL(input instanceof Request ? input.url : String(input), location.origin);
-}
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
 
-function authenticated(input: RequestInfo | URL) {
-  const url = urlOf(input);
+            yield* play
+              .expect(HtmlLocator.role("heading", { name: "Unable to check your session" }))
+              .toExist();
+            yield* play
+              .expect(HtmlLocator.role("alert"))
+              .toHaveText(
+                "Check your connection and try again. Protected content is hidden until your session can be verified.",
+              );
 
-  if (url.pathname.endsWith("/getSession")) return authResponse(ownerSession());
+            failSession = false;
+            yield* play.click(HtmlLocator.role("button", { name: "Try again" }));
+            yield* TestHost.settle;
 
-  if (url.pathname.endsWith("/content-types")) return Response.json(contentTypes);
-
-  return null;
-}
-
-it("keeps management requests behind sign-in and removes scaffold interactions", async () => {
-  const urls: string[] = [];
-  transport = async (input) => {
-    urls.push(urlOf(input).pathname);
-
-    return authResponse(null);
-  };
-
-  start();
-  await screen.findByRole("heading", { name: "Owner sign in" });
-  expect(urls).toEqual(["/api/auth/getSession"]);
-  expect(screen.queryByRole("navigation", { name: "Content types" })).toBeNull();
-  expect(screen.queryByText("Zupka scaffold")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Run manual health check" })).toBeNull();
-});
-
-it("applies publication filters immediately and resets pagination without a title search", async () => {
-  const requests: URL[] = [];
-  transport = async (input) => {
-    const response = authenticated(input);
-
-    if (response) return response;
-    const url = urlOf(input);
-    requests.push(url);
-    const offset = Number(url.searchParams.get("offset"));
-
-    return Response.json(
-      entryPage(
-        [exampleEntry(`${url.pathname.endsWith("notes") ? "Note" : "Post"} page ${offset}`)],
-        offset,
-        45,
+            yield* play.expect(HtmlLocator.role("heading", { name: "Posts" })).toExist();
+          }).pipe(Effect.provide(layer));
+        }),
       ),
     );
-  };
+  });
 
-  const cache = start();
-  const user = userEvent.setup();
-  await screen.findByRole("heading", { name: "Post page 0" });
-  await user.click(screen.getByRole("button", { name: "Next" }));
-  await screen.findByRole("heading", { name: "Post page 20" });
-  expect(screen.queryByRole("searchbox")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Search" })).toBeNull();
-  await user.selectOptions(
-    screen.getByRole("combobox", { name: "Publication state" }),
-    "published-with-draft-changes",
-  );
-  await waitFor(() =>
-    expect(requests.at(-1)?.searchParams.get("state")).toBe("published-with-draft-changes"),
-  );
-  expect(requests.at(-1)?.searchParams.get("offset")).toBe("0");
-  expect(requests.every((url) => url.searchParams.get("limit") === "20")).toBe(true);
-  expect(
-    cache.getQueryData(["admin", "entries", "posts", "", "published-with-draft-changes", 20, 0]),
-  ).toBeDefined();
-  await user.click(screen.getByRole("link", { name: "Field notes" }));
-  await screen.findByRole("heading", { name: "Note page 0" });
-  expect(screen.getByRole("link", { name: "Field notes" }).getAttribute("aria-current")).toBe(
-    "page",
-  );
-  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Field notes" }));
-  expect(screen.getByRole("combobox", { name: "Publication state" })).toHaveProperty(
-    "value",
-    "all",
-  );
-  expect(requests.at(-1)?.searchParams.get("state")).toBeNull();
-  await user.click(screen.getByRole("link", { name: "Posts" }));
-  await screen.findByRole("heading", { name: "Post page 0" });
-  // A fresh, parameter-identical first page is reused, not fetched under a new ad-hoc key.
-  expect(
-    requests.filter(
-      (url) =>
-        url.pathname.endsWith("posts") &&
-        url.searchParams.get("search") === "" &&
-        url.searchParams.get("offset") === "0" &&
-        !url.searchParams.has("state"),
-    ),
-  ).toHaveLength(1);
-});
+  it("navigates across History API routes, focuses #content-heading, and handles NotFound", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { layer } = makeAppLayer({
+            url: "/content",
+            auth: AuthService.testLayer({
+              getSession: Effect.succeed(decodedSession()),
+            }),
+          });
 
-it("searches content with Ctrl K and opens a result using the keyboard", async () => {
-  const requests: URL[] = [];
-  transport = async (input) => {
-    const auth = authenticated(input);
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
 
-    if (auth) return auth;
-    const url = urlOf(input);
-    requests.push(url);
+            yield* play.expect(HtmlLocator.role("heading", { name: "Posts" })).toExist();
+            yield* play
+              .expect(HtmlLocator.role("link", { name: "Posts" }))
+              .toHaveAttribute("aria-current", "page");
 
-    return Response.json(
-      entryPage(
-        url.searchParams.get("search") === "needle"
-          ? url.pathname.endsWith("posts")
-            ? [exampleEntry("Needle entry")]
-            : []
-          : [exampleEntry("Searchable entry")],
+            // Navigate via Router to Field notes and verify heading focus & active link.
+            const router = yield* Router.Router;
+            yield* router.navigate("/content/notes");
+            yield* TestHost.settle;
+
+            yield* play.expect(HtmlLocator.role("heading", { name: "Field notes" })).toExist();
+            yield* play
+              .expect(HtmlLocator.role("link", { name: "Field notes" }))
+              .toHaveAttribute("aria-current", "page");
+            yield* play.expect(Locator.attr("id", "content-heading")).toBeFocused();
+
+            // Navigate to Images.
+            yield* router.navigate("/images");
+            yield* TestHost.settle;
+
+            yield* play.expect(HtmlLocator.role("heading", { name: "Images" })).toExist();
+            yield* play
+              .expect(HtmlLocator.role("link", { name: "Images" }))
+              .toHaveAttribute("aria-current", "page");
+            yield* play.expect(Locator.attr("id", "content-heading")).toBeFocused();
+
+            // Navigate to an unknown content type.
+            yield* router.navigate("/content/missing-type");
+            yield* TestHost.settle;
+
+            yield* play
+              .expect(HtmlLocator.role("heading", { name: "Content type not found" }))
+              .toExist();
+            yield* play.expect(Locator.attr("id", "content-heading")).toBeFocused();
+          }).pipe(Effect.provide(layer));
+        }),
       ),
     );
-  };
+  });
 
-  start();
-  await screen.findByRole("heading", { name: "Searchable entry" });
-  const user = userEvent.setup();
-  await user.keyboard("{Control>}k{/Control}");
-  await screen.findByRole("dialog", { name: "Search content" });
-  const input = screen.getByRole("combobox", { name: "Search entries" });
-  await waitFor(() => expect(document.activeElement).toBe(input));
-  await user.type(input, "needle");
-  await screen.findByRole("option", { name: /Needle entry/ });
-  expect(
-    requests.flatMap((url) =>
-      url.searchParams.get("search") === "needle" ? [url.pathname.split("/").at(-1)] : [],
-    ),
-  ).toEqual(["posts", "projects", "notes"]);
-  await user.keyboard("{ArrowDown}{Enter}");
-  await screen.findByRole("heading", { name: "Edit entry" });
-  expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty("value", "Needle entry");
-  expect(screen.queryByRole("dialog")).toBeNull();
-});
+  it("persists theme switching via Sidebar ToggleGroup and follows live OS theme changes", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const systemEvents = yield* Queue.unbounded<boolean>();
+          const synced: Array<string> = [];
+          const stored = new Map<string, string>();
 
-it("opens search from its trigger, recovers from failures and empty results, and closes with Escape", async () => {
-  let fail = true;
-  transport = async (input) => {
-    const auth = authenticated(input);
+          const { layer } = makeAppLayer({
+            auth: AuthService.testLayer({
+              getSession: Effect.succeed(decodedSession()),
+            }),
+            browser: BrowserService.testLayer({
+              getStorageItem: (key) => Effect.sync(() => stored.get(key) ?? null),
+              setStorageItem: (key, value) =>
+                Effect.sync(() => {
+                  stored.set(key, value);
+                }),
+              watchSystemDark: Stream.fromQueue(systemEvents),
+              syncTheme: (preference, resolved) =>
+                Effect.sync(() => {
+                  synced.push(`${preference}:${resolved}`);
+                }),
+            }),
+          });
 
-    if (auth) return auth;
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
 
-    if (urlOf(input).searchParams.get("search"))
-      return fail ? Response.error() : Response.json(entryPage([]));
+            yield* play.expect(HtmlLocator.role("heading", { name: "Posts" })).toExist();
+            expect(synced).toEqual(["system:light"]);
 
-    return Response.json(entryPage([]));
-  };
+            // Live OS switch while preference is "system".
+            yield* Queue.offer(systemEvents, true);
+            yield* Effect.yieldNow;
+            yield* TestHost.settle;
+            expect(synced.at(-1)).toBe("system:dark");
 
-  start();
-  const trigger = await screen.findByRole("button", { name: /Search your content/ });
-  const user = userEvent.setup();
-  await user.click(trigger);
-  const input = await screen.findByRole("combobox", { name: "Search entries" });
-  await user.type(input, "missing");
-  await screen.findByText("Unable to search. Check your connection and try again.");
-  fail = false;
-  await user.click(screen.getByRole("button", { name: "Try again" }));
-  await screen.findByText("No matching entries.");
-  await user.keyboard("{Escape}");
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  await waitFor(() => expect(document.activeElement).toBe(trigger));
-  await user.keyboard("{Meta>}k{/Meta}");
-  await screen.findByRole("dialog", { name: "Search content" });
-  expect(screen.getByRole("combobox", { name: "Search entries" })).toHaveProperty("value", "");
-});
+            // Explicitly pick Light in Sidebar ToggleGroup.
+            yield* play.click(HtmlLocator.role("button", { name: "Light" }));
+            yield* TestHost.settle;
+            expect(stored.get("zupka.theme")).toBe("light");
+            expect(synced.at(-1)).toBe("light:light");
 
-it("shows full long titles, safe text, dates, and all three publication states", async () => {
-  const longTitle = "A title ".repeat(40).trimEnd();
-  const safeTitle = "<script>not executable</script>";
-  transport = async (input) =>
-    authenticated(input) ??
-    Response.json(
-      entryPage([
-        exampleEntry(longTitle),
-        exampleEntry(
-          safeTitle,
-          "published-with-draft-changes",
-          "00000000-0000-4000-8000-000000000002",
-        ),
-        exampleEntry("Public entry", "published", "00000000-0000-4000-8000-000000000003"),
-      ]),
+            // Explicitly pick Dark in Sidebar ToggleGroup.
+            yield* play.click(HtmlLocator.role("button", { name: "Dark" }));
+            yield* TestHost.settle;
+            expect(stored.get("zupka.theme")).toBe("dark");
+            expect(synced.at(-1)).toBe("dark:dark");
+          }).pipe(Effect.provide(layer));
+        }),
+      ),
     );
-  start();
-  await screen.findByRole("heading", { name: safeTitle });
-  expect(screen.getByRole("heading", { name: longTitle })).toBeDefined();
-  expect(screen.getByText("Unpublished", { selector: "p" })).toBeDefined();
-  expect(screen.getByText("Published with draft changes", { selector: "p" })).toBeDefined();
-  expect(screen.getByText("Published", { selector: "p" })).toBeDefined();
-  expect(document.querySelectorAll("time")).toHaveLength(3);
-  expect(document.querySelector("main script")).toBeNull();
-});
+  });
 
-it("covers loading, failure without retries, preserved filters, empty results and recovery", async () => {
-  const response = Deferred.makeUnsafe<Response>();
-  let mode = "pending";
-  let requests = 0;
-  transport = async (input) => {
-    const auth = authenticated(input);
+  it("signs in, signs out cleanly without expired notice, and reports sign-out errors", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          let signedIn = false;
+          let failSignOut = true;
 
-    if (auth) return auth;
-    requests += 1;
+          const { layer } = makeAppLayer({
+            auth: AuthService.testLayer({
+              getSession: Effect.sync(() => (signedIn ? decodedSession() : null)),
+              signIn: () =>
+                Effect.sync(() => {
+                  signedIn = true;
 
-    if (mode === "pending") return Effect.runPromise(Deferred.await(response));
+                  return decodedSignInResult();
+                }),
+              signOut: Effect.suspend(() => {
+                if (failSignOut) {
+                  return Effect.fail(new AuthError({ reason: "unavailable" }));
+                }
 
-    if (mode === "error") return Response.error();
+                signedIn = false;
 
-    return Response.json(entryPage(mode === "empty" ? [] : [exampleEntry("Recovered entry")]));
-  };
+                return Effect.void;
+              }),
+            }),
+          });
 
-  start();
-  await screen.findByText("Loading entries…");
-  mode = "error";
-  Effect.runSync(Deferred.succeed(response, Response.error()));
-  await screen.findByRole("heading", { name: "Unable to load entries" });
-  expect(requests).toBe(1);
-  const user = userEvent.setup();
-  mode = "empty";
-  await user.selectOptions(
-    screen.getByRole("combobox", { name: "Publication state" }),
-    "published",
-  );
-  await screen.findByRole("heading", { name: "No matching entries" });
-  expect(screen.getByRole("combobox", { name: "Publication state" })).toHaveProperty(
-    "value",
-    "published",
-  );
-  mode = "success";
-  await user.click(screen.getByRole("button", { name: "Show all entries" }));
-  await screen.findByRole("heading", { name: "Recovered entry" });
-});
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
 
-it("treats uncontracted 401 management responses as session loss and clears every protected query", async () => {
-  let deny = false;
-  transport = async (input) =>
-    authenticated(input) ??
-    (deny
-      ? Response.json({ error: "Authentication required" }, { status: 401 })
-      : Response.json(entryPage([exampleEntry("Private entry")])));
-  const cache = start();
-  await screen.findByRole("heading", { name: "Private entry" });
-  deny = true;
-  const user = userEvent.setup();
-  await user.click(screen.getByRole("link", { name: "Projects" }));
-  await screen.findByText("Your session ended. Sign in again to continue.");
-  await waitFor(() =>
-    expect(cache.getQueryCache().findAll({ queryKey: ["admin"] })).toHaveLength(0),
-  );
-  expect(screen.queryByText("Private entry")).toBeNull();
-  expect(screen.queryByRole("navigation", { name: "Content types" })).toBeNull();
-});
+            yield* play.expect(HtmlLocator.role("heading", { name: "Owner sign in" })).toExist();
+            yield* play.type(HtmlLocator.label("Email"), "owner@example.invalid");
+            yield* play.type(HtmlLocator.label("Password"), "secret");
+            yield* play.submit(Locator.tag("form"));
+            yield* TestHost.settle;
 
-it("cancels in-flight private reads on session loss and never resurrects their late results", async () => {
-  const response = Deferred.makeUnsafe<Response>();
-  let active = true;
-  const started = Deferred.makeUnsafe<AbortSignal>();
-  transport = async (input, init) => {
-    const url = urlOf(input);
+            yield* play.expect(HtmlLocator.role("heading", { name: "Posts" })).toExist();
 
-    if (url.pathname.endsWith("/getSession")) return authResponse(active ? ownerSession() : null);
+            // Failed sign-out stays signed in and shows an alert.
+            yield* play.click(HtmlLocator.role("button", { name: "Sign out" }));
+            yield* TestHost.settle;
 
-    if (url.pathname.endsWith("/content-types")) return Response.json(contentTypes);
-    const signal = init?.signal;
+            yield* play
+              .expect(
+                Locator.and(
+                  HtmlLocator.role("alert"),
+                  Locator.text("Sign out failed. Please try again."),
+                ),
+              )
+              .toExist();
 
-    if (!signal) throw new Error("Missing request cancellation signal");
-    Effect.runSync(Deferred.succeed(started, signal));
+            // Successful sign-out returns to OwnerLogin without expired banner.
+            failSignOut = false;
+            yield* play.click(HtmlLocator.role("button", { name: "Sign out" }));
+            yield* TestHost.settle;
 
-    return Effect.runPromise(Deferred.await(response));
-  };
+            yield* play.expect(HtmlLocator.role("heading", { name: "Owner sign in" })).toExist();
+            yield* play
+              .expect(
+                Locator.and(
+                  HtmlLocator.role("status"),
+                  Locator.text("Your session ended. Sign in again to continue."),
+                ),
+              )
+              .toBeAbsent();
+          }).pipe(Effect.provide(layer));
+        }),
+      ),
+    );
+  });
 
-  const cache = start();
-  await screen.findByText("Loading entries…");
-  active = false;
-  await cache.invalidateQueries({ queryKey: ["owner-session"] });
-  await screen.findByText("Your session ended. Sign in again to continue.");
-  expect((await Effect.runPromise(Deferred.await(started))).aborted).toBe(true);
-  Effect.runSync(
-    Deferred.succeed(response, Response.json(entryPage([exampleEntry("Late private entry")]))),
-  );
-  await waitFor(() =>
-    expect(cache.getQueryCache().findAll({ queryKey: ["admin"] })).toHaveLength(0),
-  );
-  expect(screen.queryByText("Late private entry")).toBeNull();
-});
+  it("preserves unsaved editor state across focus/reconnect session expiry and re-authentication", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          let authenticated = true;
 
-it("keeps sign-out failures actionable, then revokes UI and cached data after successful sign-out", async () => {
-  let fail = true;
-  let attempts = 0;
-  transport = async (input) => {
-    if (urlOf(input).pathname.endsWith("/signOut")) {
-      attempts += 1;
+          const { layer } = makeAppLayer({
+            auth: AuthService.testLayer({
+              getSession: Effect.sync(() => (authenticated ? decodedSession() : null)),
+              signIn: () =>
+                Effect.sync(() => {
+                  authenticated = true;
 
-      return fail
-        ? Response.error()
-        : authResponse({ clearCredential: true, invalidation: "revoked" });
-    }
+                  return decodedSignInResult();
+                }),
+            }),
+          });
 
-    return authenticated(input) ?? Response.json(entryPage([exampleEntry("Private entry")]));
-  };
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
 
-  const cache = start();
-  await screen.findByRole("heading", { name: "Private entry" });
-  const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: "Sign out" }));
-  await screen.findByText("Sign out failed. Please try again.");
-  expect(attempts).toBe(1);
-  expect(screen.getByRole("heading", { name: "Private entry" })).toBeDefined();
-  fail = false;
-  await user.click(screen.getByRole("button", { name: "Sign out" }));
-  await screen.findByRole("heading", { name: "Owner sign in" });
-  expect(cache.getQueryCache().findAll({ queryKey: ["admin"] })).toHaveLength(0);
-  expect(screen.queryByText("Private entry")).toBeNull();
-  expect(screen.queryByText("Your session ended. Sign in again to continue.")).toBeNull();
-});
+            yield* play.expect(HtmlLocator.role("heading", { name: "Posts" })).toExist();
 
-it("handles unknown navigation and makes the skip link work without changing content type", async () => {
-  history.replaceState(null, "", "/#/content/missing");
-  transport = async (input) => authenticated(input) ?? Response.json(entryPage([]));
-  start();
-  await screen.findByRole("heading", { name: "Content type not found" });
-  const user = userEvent.setup();
-  await user.click(screen.getByRole("link", { name: "Projects" }));
-  await screen.findByRole("heading", { name: "No entries yet" });
-  await user.click(screen.getByRole("link", { name: "Skip to content" }));
-  expect(screen.getByRole("heading", { name: "Projects" })).toBeDefined();
-  expect(screen.queryByRole("heading", { name: "Content type not found" })).toBeNull();
-});
+            // Open the in-app editor and type unsaved input.
+            yield* play.click(HtmlLocator.role("button", { name: "New entry" }));
+            yield* play.expect(Locator.attr("id", "editor-heading")).toBeFocused();
+            yield* play.type(HtmlLocator.label("Title"), "Unsaved soup draft");
+            yield* play.expect(HtmlLocator.label("Title")).toHaveValue("Unsaved soup draft");
 
-it("rejects malformed content definitions rather than trusting their labels or showing private list data", async () => {
-  let lists = 0;
-  transport = async (input) => {
-    if (urlOf(input).pathname.endsWith("/getSession")) return authResponse(ownerSession());
+            // Expire session on window focus revalidation.
+            authenticated = false;
+            yield* TestGlobalEvents.fire("window", "focus", {});
+            yield* TestHost.settle;
 
-    if (urlOf(input).pathname.endsWith("/content-types"))
-      return Response.json([{ id: "../unsafe", label: "Injected type", fields: [] }]);
-    lists += 1;
+            yield* play.expect(HtmlLocator.role("heading", { name: "Owner sign in" })).toExist();
+            yield* play
+              .expect(HtmlLocator.role("status"))
+              .toHaveText("Your session ended. Sign in again to continue.");
+            // Editor is removed from DOM while unauthenticated.
+            yield* play.expect(HtmlLocator.label("Title")).toBeAbsent();
 
-    return Response.error();
-  };
+            // Re-authenticate: editor returns with unsaved input preserved by h.keepAlive.
+            yield* play.type(HtmlLocator.label("Email"), "owner@example.invalid");
+            yield* play.type(HtmlLocator.label("Password"), "secret");
+            yield* play.submit(Locator.tag("form"));
+            yield* TestHost.settle;
 
-  start();
-  await screen.findByText("Unable to load content types. Check your connection and try again.");
-  expect(screen.queryByText("Injected type")).toBeNull();
-  expect(lists).toBe(0);
+            yield* play.expect(HtmlLocator.label("Title")).toHaveValue("Unsaved soup draft");
+
+            // Closing the dirty editor prompts for confirmation, then returns to Workspace and focuses #content-heading.
+            yield* play.click(HtmlLocator.role("button", { name: "Back to Posts" }));
+            yield* play.click(HtmlLocator.role("button", { name: "Discard changes" }));
+            yield* TestHost.settle;
+
+            yield* play.expect(HtmlLocator.role("heading", { name: "Posts" })).toExist();
+            yield* play.expect(Locator.attr("id", "content-heading")).toBeFocused();
+          }).pipe(Effect.provide(layer));
+        }),
+      ),
+    );
+  });
+
+  it("evicts protected content immediately when a confirmed 401 session-expired occurs", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          let expireApi = true;
+
+          const { layer } = makeAppLayer({
+            auth: AuthService.testLayer({
+              getSession: Effect.succeed(decodedSession()),
+            }),
+            admin: AdminApiService.testLayer({
+              loadContentTypes: Effect.suspend(() =>
+                expireApi
+                  ? Effect.fail(new AdminReadError({ reason: "session-expired" }))
+                  : Effect.succeed(decodedContentTypes),
+              ),
+            }),
+          });
+
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+
+            yield* play.expect(HtmlLocator.role("heading", { name: "Owner sign in" })).toExist();
+            yield* play
+              .expect(HtmlLocator.role("status"))
+              .toHaveText("Your session ended. Sign in again to continue.");
+
+            expireApi = false;
+            yield* TestHost.setOnline(false);
+            yield* TestHost.settle;
+            yield* TestHost.setOnline(true);
+            yield* TestHost.settle;
+
+            yield* play.expect(HtmlLocator.role("heading", { name: "Posts" })).toExist();
+          }).pipe(Effect.provide(layer));
+        }),
+      ),
+    );
+  });
+
+  it("handles Workspace content-types failure, retry recovery, empty state, and skip link", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          let mode: "fail" | "empty" | "ready" = "fail";
+
+          const { layer } = makeAppLayer({
+            auth: AuthService.testLayer({
+              getSession: Effect.succeed(decodedSession()),
+            }),
+            admin: AdminApiService.testLayer({
+              loadContentTypes: Effect.suspend(() => {
+                if (mode === "fail") {
+                  return Effect.fail(new AdminReadError({ reason: "unavailable" }));
+                }
+
+                if (mode === "empty") {
+                  return Effect.succeed([]);
+                }
+
+                return Effect.succeed(decodedContentTypes);
+              }),
+            }),
+          });
+
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+
+            yield* play.expect(HtmlLocator.role("heading", { name: "Your content" })).toExist();
+            yield* play
+              .expect(HtmlLocator.role("alert"))
+              .toHaveText(/Unable to load content types\. Check your connection and try again\./);
+
+            // Retry into empty configuration state.
+            mode = "empty";
+            yield* play.click(HtmlLocator.role("button", { name: "Try again" }));
+            yield* TestHost.settle;
+
+            yield* play
+              .expect(HtmlLocator.role("heading", { name: "No content types configured" }))
+              .toExist();
+
+            // Skip to content inside Workspace focuses #main-content.
+            yield* play.click(HtmlLocator.role("link", { name: "Skip to content" }));
+            yield* play.expect(Locator.attr("id", "main-content")).toBeFocused();
+          }).pipe(Effect.provide(layer));
+        }),
+      ),
+    );
+  });
+
+  it("opens entries via Ctrl+K ContentSearch into EntryEditor and renders ImageLibrary on /images", async () => {
+    const soupEntry = exampleEntry("Autumn Broth Guide", "published");
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { layer } = makeAppLayer({
+            auth: AuthService.testLayer({
+              getSession: Effect.succeed(decodedSession()),
+            }),
+            admin: AdminApiService.testLayer({
+              loadContentTypes: Effect.succeed(decodedContentTypes),
+              loadEntries: (typeId, filters) =>
+                Effect.succeed(
+                  typeId === "posts" &&
+                    (filters.search === "" ||
+                      soupEntry.draft.title.toLowerCase().includes(filters.search.toLowerCase()))
+                    ? entryPage([soupEntry])
+                    : entryPage([]),
+                ),
+            }),
+          });
+
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+
+            yield* play
+              .expect(HtmlLocator.role("button", { name: "Autumn Broth Guide" }))
+              .toExist();
+
+            // Open Ctrl+K command palette, search, and open matching entry into EditorShell.
+            yield* TestGlobalEvents.fire("document", "keydown", { key: "k", ctrl: true });
+            yield* TestHost.settle;
+
+            const searchInput = HtmlLocator.role("combobox", { name: "Search entries" });
+            yield* play.type(searchInput, "Autumn");
+            yield* TestClock.adjust("200 millis");
+            yield* TestHost.settle;
+
+            yield* play.keydown(searchInput, "Enter");
+            yield* TestHost.settle;
+
+            yield* play.expect(HtmlLocator.label("Title")).toHaveValue("Autumn Broth Guide");
+
+            // Close editor and navigate to /images -> renders ImageLibrary empty state and dropzone.
+            yield* play.click(HtmlLocator.role("button", { name: "Back to Posts" }));
+            yield* TestHost.settle;
+
+            const router = yield* Router.Router;
+            yield* router.navigate("/images");
+            yield* TestHost.settle;
+
+            yield* play.expect(HtmlLocator.role("heading", { name: "Images" })).toExist();
+            yield* play.expect(Locator.text("Drop an image here to upload")).toExist();
+            yield* play.expect(HtmlLocator.role("heading", { name: "No images yet" })).toExist();
+          }).pipe(Effect.provide(Layer.merge(layer, TestClock.layer())));
+        }),
+      ),
+    );
+  });
 });
