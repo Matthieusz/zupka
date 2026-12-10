@@ -1,12 +1,10 @@
 import { fileURLToPath } from "node:url";
-import { svelte } from "@sveltejs/vite-plugin-svelte";
-import tailwindcss from "@tailwindcss/vite";
-import { svelteTesting } from "@testing-library/svelte/vite";
+import stylex from "@stylexjs/unplugin/vite";
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
   root: fileURLToPath(new URL(".", import.meta.url)),
-  plugins: [svelte(), tailwindcss(), svelteTesting()],
+  plugins: [stylex({ useCSSLayers: true })],
   server: {
     host: "localhost",
     port: 5173,
@@ -24,7 +22,6 @@ export default defineConfig({
   test: {
     name: "web",
     environment: "jsdom",
-    server: { deps: { inline: ["bits-ui", "@tanstack/svelte-query"] } },
     include: ["src/**/*.test.ts"],
     setupFiles: ["./src/test-setup.ts"],
   },

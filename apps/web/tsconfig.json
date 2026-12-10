@@ -1,7 +1,19 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "types": ["vite-plus/client", "node"]
+    "types": ["vite-plus/client", "node"],
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "allowedUnstableApis": [
+          "effect/ByteSize",
+          "effect/http",
+          "effect/http-api",
+          "effect/reactivity"
+        ],
+        "allowedExperimentalApis": ["@effect/ui", "@effect/ui-kit", "@effect/ui-devtools"]
+      }
+    ]
   },
-  "include": ["src/**/*.ts", "src/**/*.svelte", "e2e/**/*.ts", "vite.config.ts"]
+  "include": ["src/**/*.ts", "e2e/**/*.ts", "vite.config.ts"]
 }

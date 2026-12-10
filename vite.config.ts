@@ -52,7 +52,7 @@ export default defineConfig({
       "anti-slop-effect/prefer-effect-match": "error",
     },
   },
-  fmt: { ignorePatterns: ignored, svelte: true },
+  fmt: { ignorePatterns: ignored },
   test: {
     projects: [
       { test: { name: "api", environment: "node", include: ["apps/api/src/**/*.test.ts"] } },
