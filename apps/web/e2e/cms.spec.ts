@@ -23,8 +23,6 @@ test("v1 owner and visitor workflow through HTTPS, the proxy and the packaged se
   page.on("pageerror", (error) => pageErrors.push(error.message));
   const headers = { Origin: baseURL ?? "", "x-effect-auth-csrf": "1" };
   const guest = await browser.newContext({ ignoreHTTPSErrors: true });
-  const acceptDialog = (dialog: import("@playwright/test").Dialog) => dialog.accept();
-  page.on("dialog", acceptDialog);
 
   async function screenshot(name: string) {
     await expect
@@ -63,6 +61,25 @@ test("v1 owner and visitor workflow through HTTPS, the proxy and the packaged se
   async function navigate(type: string) {
     await page.getByRole("link", { name: type, exact: true }).click();
     await expect(page.getByRole("heading", { name: type, exact: true, level: 1 })).toBeVisible();
+  }
+
+  async function confirmAlertDialog(confirmLabel: string) {
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: confirmLabel, exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+  }
+
+  async function cancelAlertDialog() {
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+  }
+
+  async function selectOption(comboboxLabel: string, optionLabel: string) {
+    await page.getByRole("combobox", { name: comboboxLabel, exact: true }).click();
+    await page.getByRole("option", { name: optionLabel, exact: true }).click();
   }
 
   try {
@@ -172,24 +189,35 @@ test("v1 owner and visitor workflow through HTTPS, the proxy and the packaged se
       await include("Cover image");
       await page.getByRole("button", { name: "Choose Cover image" }).click();
       await expect(page.locator("#image-picker-title")).toBeFocused();
-      await page.getByRole("button", { name: "Upload", exact: true }).click();
-      await page.getByLabel("Image file").setInputFiles({
+      await page.getByRole("tab", { name: "Upload", exact: true }).click();
+
+      const chooseUploadButton = page
+        .getByRole("tabpanel")
+        .getByRole("button", { name: "Choose image", exact: true });
+
+      const [forgedChooser] = await Promise.all([
+        page.waitForEvent("filechooser"),
+        chooseUploadButton.click(),
+      ]);
+
+      await forgedChooser.setFiles({
         name: "forged.png",
         mimeType: "image/png",
         buffer: Buffer.from("not a real image"),
       });
-      await page.getByRole("button", { name: "Upload image" }).click();
       await expect(page.getByRole("dialog").getByRole("alert")).toContainText("valid JPEG");
-      await page
-        .getByLabel("Image file")
-        .setInputFiles({ name: "verified.png", mimeType: "image/png", buffer: png });
 
       const uploaded = page.waitForResponse(
         (response) =>
           response.url().endsWith("/api/admin/images") && response.request().method() === "POST",
       );
 
-      await page.getByRole("button", { name: "Upload image" }).click();
+      const [validChooser] = await Promise.all([
+        page.waitForEvent("filechooser"),
+        chooseUploadButton.click(),
+      ]);
+
+      await validChooser.setFiles({ name: "verified.png", mimeType: "image/png", buffer: png });
       image = Schema.decodeUnknownSync(ManagedImage)(await (await uploaded).json());
       await expect(
         page.getByRole("dialog").getByRole("status").filter({ hasText: "Uploaded" }),
@@ -198,24 +226,31 @@ test("v1 owner and visitor workflow through HTTPS, the proxy and the packaged se
       await page
         .getByRole("textbox", { name: "Alt text for selected image" })
         .fill("A synthetic verification pixel");
-      await page.getByRole("button", { name: "Choose image", exact: true }).click();
+      await page
+        .getByRole("dialog")
+        .locator("footer")
+        .getByRole("button", { name: "Choose image", exact: true })
+        .click();
       await expect(page.locator("#field-cover-image")).toBeFocused();
       await page.getByRole("button", { name: "Insert managed image" }).click();
       await page.getByRole("button", { name: /Select image 1/ }).click();
       await page
         .getByRole("textbox", { name: "Alt text for selected image" })
         .fill("Managed Markdown image");
-      await page.getByRole("button", { name: "Insert image", exact: true }).click();
+      await page
+        .getByRole("dialog")
+        .locator("footer")
+        .getByRole("button", { name: "Insert image", exact: true })
+        .click();
       await page.getByRole("button", { name: "Preview Markdown" }).click();
+
+      const preview = page.getByLabel("Markdown preview");
+
       await expect
-        .poll(() =>
-          page.locator(".preview img").evaluate((img: HTMLImageElement) => img.naturalWidth),
-        )
+        .poll(() => preview.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth))
         .toBe(1);
       expect(await page.evaluate(() => Reflect.has(window, "previewExecuted"))).toBe(false);
-      await expect(
-        page.locator('.preview script, .preview [onerror], .preview a[href^="javascript:"]'),
-      ).toHaveCount(0);
+      await expect(preview.locator('script, [onerror], a[href^="javascript:"]')).toHaveCount(0);
       await screenshot("desktop-post-preview");
       await page.setViewportSize({ width: 390, height: 844 });
       await screenshot("narrow-post-preview");
@@ -332,6 +367,7 @@ test("v1 owner and visitor workflow through HTTPS, the proxy and the packaged se
       );
       await screenshot("narrow-stale-conflict");
       await page.getByRole("button", { name: "Discard local input and use latest" }).click();
+      await confirmAlertDialog("Replace with latest");
       await expect(page.getByRole("textbox", { name: "Title", exact: true })).toHaveValue(
         "Separate writer",
       );
@@ -373,6 +409,7 @@ test("v1 owner and visitor workflow through HTTPS, the proxy and the packaged se
       await page.getByRole("button", { name: "Back to Posts" }).click();
       await navigate("Images");
       await page.getByRole("button", { name: "Delete image" }).click();
+      await confirmAlertDialog("Delete permanently");
       await expect(page.locator(".library [role=alert]")).toContainText(
         "referenced by a saved draft",
       );
@@ -382,9 +419,11 @@ test("v1 owner and visitor workflow through HTTPS, the proxy and the packaged se
         .getByRole("button", { name: "Retained across network and session failure", exact: true })
         .click();
       await page.getByRole("button", { name: "Delete entry" }).click();
+      await confirmAlertDialog("Delete permanently");
       await expect(page.getByRole("heading", { name: "Posts", exact: true })).toBeVisible();
       await navigate("Images");
       await page.getByRole("button", { name: "Delete image" }).click();
+      await confirmAlertDialog("Delete permanently");
       await expect(
         page.locator(".library [role=status]").filter({ hasText: "permanently deleted" }),
       ).toBeVisible();
@@ -396,7 +435,7 @@ test("v1 owner and visitor workflow through HTTPS, the proxy and the packaged se
       await title("Independent portfolio");
       await include("Technologies");
       await page.getByRole("button", { name: "Add Technologies item" }).click();
-      await page.getByRole("textbox", { name: "Technologies item 1" }).fill("Svelte and Effect");
+      await page.getByRole("textbox", { name: "Technologies item 1" }).fill("Effect UI and StyleX");
       await include("Live site");
       await page
         .getByRole("textbox", { name: "Live site", exact: true })
@@ -421,16 +460,15 @@ test("v1 owner and visitor workflow through HTTPS, the proxy and the packaged se
       ).toBe(200);
       await command("Unpublish", "Unpublished.");
       await title("Unsaved navigation check");
-      page.off("dialog", acceptDialog);
-      page.once("dialog", (dialog) => dialog.dismiss());
       await page.getByRole("button", { name: "Back to Projects" }).click();
+      await cancelAlertDialog();
       await expect(page.getByRole("textbox", { name: "Title", exact: true })).toHaveValue(
         "Unsaved navigation check",
       );
-      page.on("dialog", acceptDialog);
       await title("Independent portfolio");
       await command("Save draft", "Draft saved");
       await page.getByRole("button", { name: "Delete entry" }).click();
+      await confirmAlertDialog("Delete permanently");
       await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
     });
 
@@ -439,15 +477,17 @@ test("v1 owner and visitor workflow through HTTPS, the proxy and the packaged se
       await page.getByRole("button", { name: "New entry" }).click();
       await title("Deep modules in practice");
       await expect(page.locator("#field-duration")).toHaveValue("30");
-      await expect(page.locator("#field-recorded")).toHaveValue("false");
+      await expect(page.getByRole("combobox", { name: "Recorded", exact: true })).toContainText(
+        "False",
+      );
       await command("Save draft", "Draft saved");
       await page.getByRole("button", { name: "Publish", exact: true }).click();
       await expect(page.locator("#error-venue")).toContainText("Required for publication");
       await include("Venue");
       await page.locator("#field-venue").fill("Community hall");
       await page.locator("#field-duration").fill("45");
-      await page.locator("#field-recorded").selectOption("true");
-      await page.locator("#field-format").selectOption("Conference");
+      await selectOption("Recorded", "True");
+      await selectOption("Format", "Conference");
       await command("Save draft", "Draft saved");
       await command("Publish", "Published.");
 
@@ -468,18 +508,30 @@ test("v1 owner and visitor workflow through HTTPS, the proxy and the packaged se
       await screenshot("desktop-custom-type");
       await command("Unpublish", "Unpublished.");
       await page.getByRole("button", { name: "Delete entry" }).click();
+      await confirmAlertDialog("Delete permanently");
       await expect(page.getByRole("heading", { name: "Talks", exact: true })).toBeVisible();
     });
 
-    await test.step("hash navigation reload, search/filter recovery and logout", async () => {
+    await test.step("History API route reload, command search, filter recovery and logout", async () => {
       await navigate("Posts");
+      expect(new URL(page.url()).pathname).toBe("/content/posts");
       await page.reload();
       await expect(page.getByRole("heading", { name: "Posts", exact: true })).toBeVisible();
-      await page.getByRole("searchbox", { name: "Title search" }).fill("not found");
-      await page.getByRole("button", { name: "Search", exact: true }).click();
+      await navigate("Images");
+      expect(new URL(page.url()).pathname).toBe("/images");
+      await page.reload();
+      await expect(page.getByRole("heading", { name: "Images", exact: true })).toBeVisible();
+      await navigate("Posts");
+      await page.getByRole("button", { name: /Search your content/ }).click();
+      await page.getByRole("combobox", { name: "Search entries", exact: true }).fill("not found");
+      await expect(
+        page.getByRole("dialog").getByRole("status").filter({ hasText: "No matching entries." }),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await selectOption("Publication state", "Published");
       await expect(page.getByRole("heading", { name: "No matching entries" })).toBeVisible();
-      await page.getByRole("combobox", { name: "Publication state" }).selectOption("published");
-      await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+      await page.getByRole("button", { name: "Show all entries", exact: true }).click();
       await expect(page.getByRole("heading", { name: "No entries yet" })).toBeVisible();
 
       const remaining = Schema.decodeUnknownSync(EntryPage)(
