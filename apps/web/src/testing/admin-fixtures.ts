@@ -19,8 +19,8 @@ export function ownerSession() {
     issuedAt: now,
     expiresAt: now + 60_000,
     absoluteExpiresAt: now + 120_000,
-    claims: { role: "owner" },
-    assurance: { method: "password", factors: ["knowledge"], authenticatedAt: now },
+    claims: { role: "owner" as const },
+    assurance: { method: "password", factors: ["knowledge"] as const, authenticatedAt: now },
   };
 }
 
@@ -33,7 +33,7 @@ export function exampleEntry(
   const content = { title, slug: "example-entry", fields: {} };
   const date = "2026-10-14T12:00:00.000Z";
 
-  return Schema.decodeUnknownSync(AdminEntry)({
+  return Schema.decodeSync(AdminEntry)({
     id,
     typeId: "posts",
     revision: 1,
