@@ -2,8 +2,7 @@ import { NodeCrypto } from "@effect/platform-node";
 import { OwnerAuth } from "@zupka/contracts";
 import { Auth, Password, Schema as AuthSchema, Sessions } from "@yielded/auth";
 import { AuthPersistence } from "@yielded/auth-persistence";
-import * as KdfAdmission from "@yielded/crypto/KdfAdmission";
-import * as NodeBackend from "@yielded/crypto/platform-node";
+import * as PasswordScrypt from "@yielded/auth/PasswordScrypt";
 import { Effect, Layer, Redacted, Schema } from "effect";
 import { Migrator, SqlClient } from "effect/sql";
 
@@ -113,19 +112,16 @@ export const HashingLive = Password.PasswordHashing.layer({
   ...Password.defaultScryptPasswordHashingConfig,
   maximumPasswordBytes: 4096,
 }).pipe(
+  Layer.provide(PasswordScrypt.layer),
   Layer.provide(
-    NodeBackend.layer().pipe(
-      Layer.provideMerge(
-        KdfAdmission.layer({
-          concurrency: 1,
-          maxQueued: 2,
-          maxWaitMilliseconds: 1000,
-        }),
-      ),
-    ),
+    Password.KdfAdmission.layer({
+      concurrency: 1,
+      maxQueued: 2,
+      maxWaitMilliseconds: 1000,
+    }),
   ),
 
-  // @effect-diagnostics-next-line unstableApiUsage:off -- Entropy comes from Node Crypto.
+  // @effect-diagnostics-next-line unstableApiUsage:off -- Entropy and KDF come from Node Crypto.
   Layer.provide(NodeCrypto.layer),
 );
 

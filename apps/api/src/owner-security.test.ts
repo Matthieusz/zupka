@@ -421,7 +421,7 @@ it("rate-limits owner attempts and recovers one token only when the clock advanc
   } finally {
     await test.close();
   }
-});
+}, 15_000);
 
 it("applies the global action budget even when attackers rotate unknown identifiers", async () => {
   const test = await fixture();

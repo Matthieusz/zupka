@@ -2,8 +2,7 @@ import { NodeCrypto } from "@effect/platform-node";
 import { SqliteClient } from "@effect/sql-sqlite-node";
 import { Auth, Operations, Password, Schema as AuthSchema, Sessions } from "@yielded/auth";
 import { AuthPersistence } from "@yielded/auth-persistence";
-import * as KdfAdmission from "@yielded/crypto/KdfAdmission";
-import * as NodeBackend from "@yielded/crypto/platform-node";
+import * as PasswordScrypt from "@yielded/auth/PasswordScrypt";
 import { Effect, Layer, Predicate, Redacted, Schema } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { SqlClient } from "effect/sql";
@@ -105,8 +104,9 @@ it("signs in with a SQLite-backed password and rejects sessions after an authori
         const hashing = Password.PasswordHashing.layer(
           Password.defaultScryptPasswordHashingConfig,
         ).pipe(
-          Layer.provide(NodeBackend.layer().pipe(Layer.provideMerge(KdfAdmission.layer()))),
-          // @effect-diagnostics-next-line unstableApiUsage:off -- Password entropy uses platform crypto.
+          Layer.provide(PasswordScrypt.layer),
+          Layer.provide(Password.KdfAdmission.layer()),
+          // @effect-diagnostics-next-line unstableApiUsage:off -- Password entropy and KDF use platform crypto.
           Layer.provide(NodeCrypto.layer),
         );
 
