@@ -9,12 +9,20 @@ import {
 } from "@zupka/shared";
 import type { AdminEntry } from "@zupka/contracts";
 
+/** Schema for unparsed authored field input stored in the editor Model. */
+export const FieldInputSchema = Schema.Struct({
+  enabled: Schema.Boolean,
+  text: Schema.String,
+  alt: Schema.String,
+  items: Schema.Array(Schema.String),
+});
+
 /** Unparsed authored input is deliberately separate from saved, schema-decoded content. */
 export interface FieldInput {
   enabled: boolean;
   text: string;
   alt: string;
-  items: string[];
+  items: ReadonlyArray<string>;
 }
 
 /** Builds controls from an existing snapshot; defaults are supplied only for a new entry. */
@@ -47,7 +55,7 @@ export function parseControls(
   type: ContentTypeDefinition,
   title: string,
   slug: string,
-  inputs: Record<string, FieldInput>,
+  inputs: Readonly<Record<string, FieldInput>>,
   mode: "draft" | "publish",
 ) {
   const errors: Record<string, string> = {};
@@ -69,7 +77,7 @@ export function parseControls(
     }
 
     const candidate: Result.Result<
-      string | number | boolean | string[] | { imageId: string; alt: string },
+      string | number | boolean | ReadonlyArray<string> | { imageId: string; alt: string },
       Schema.SchemaError
     > = Match.value(field.kind).pipe(
       Match.when("number", () => Schema.decodeResult(Schema.FiniteFromString)(input.text)),
@@ -89,7 +97,7 @@ export function parseControls(
       continue;
     }
 
-    const parsed = Schema.decodeUnknownResult(fieldValueSchema(field))(candidate.success);
+    const parsed = Schema.decodeResult(fieldValueSchema(field))(candidate.success);
 
     if (Result.isFailure(parsed))
       errors[field.id] =

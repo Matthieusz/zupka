@@ -4,7 +4,7 @@ import { Schema } from "effect";
 import { fieldInputs, parseControls } from "./editor-model.js";
 import { exampleEntry } from "../testing/admin-fixtures.js";
 
-const type = Schema.decodeUnknownSync(ContentTypeDefinition)({
+const type = Schema.decodeSync(ContentTypeDefinition)({
   id: "everything",
   label: "Everything",
   fields: [
