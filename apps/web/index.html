@@ -3,8 +3,34 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="light dark" />
     <title>Zupka</title>
+    <style>
+      @layer base;
+    </style>
+    <script>
+      (function () {
+        var preference = "system";
+        try {
+          var stored = window.localStorage.getItem("zupka.theme");
+          if (stored === "light" || stored === "dark" || stored === "system") {
+            preference = stored;
+          }
+        } catch (_error) {}
+        var dark =
+          preference === "dark" ||
+          (preference === "system" &&
+            window.matchMedia &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches);
+        var resolved = dark ? "dark" : "light";
+        document.documentElement.dataset.theme = resolved;
+        document.documentElement.dataset.themePreference = preference;
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        if (meta) {
+          meta.setAttribute("content", preference === "system" ? "light dark" : resolved);
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="app"></div>
